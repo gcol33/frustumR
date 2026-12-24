@@ -6,6 +6,7 @@ use extendr_api::prelude::*;
 
 use frustum_core::{
     Camera as RustCamera,
+    Colormap as RustColormap,
     Light as RustLight,
     Material as RustMaterial,
     Mesh as RustMesh,
@@ -20,13 +21,30 @@ use frustum_core::{
 use frustum_core::scene::{Bounds as RustBounds, Scene as RustScene};
 use frustum_render::{render_to_png as rust_render_to_png, RenderConfig as RustRenderConfig};
 
+/// The two storage modes of an R numeric vector.
+enum Numeric<'a> {
+    Integers(&'a [i32]),
+    Doubles(&'a [f64]),
+}
+
+/// View an R integer or double vector; factors, logicals and other types are rejected.
+fn numeric<'a>(x: &'a Robj, arg: &str) -> extendr_api::Result<Numeric<'a>> {
+    if !x.is_factor() {
+        if let Some(v) = x.as_integer_slice() {
+            return Ok(Numeric::Integers(v));
+        }
+        if let Some(v) = x.as_real_slice() {
+            return Ok(Numeric::Doubles(v));
+        }
+    }
+    Err(Error::Other(format!("`{arg}` must be a numeric vector")))
+}
+
 /// Read an R integer or double vector whose elements are whole numbers.
 fn whole_numbers(x: &Robj, arg: &str) -> extendr_api::Result<Vec<i32>> {
-    if let Some(v) = x.as_integer_slice() {
-        return Ok(v.to_vec());
-    }
-    if let Some(v) = x.as_real_slice() {
-        return v
+    match numeric(x, arg)? {
+        Numeric::Integers(v) => Ok(v.to_vec()),
+        Numeric::Doubles(v) => v
             .iter()
             .map(|&d| {
                 if d.fract() == 0.0 && d >= i32::MIN as f64 && d <= i32::MAX as f64 {
@@ -35,20 +53,43 @@ fn whole_numbers(x: &Robj, arg: &str) -> extendr_api::Result<Vec<i32>> {
                     Err(Error::Other(format!("`{arg}` must contain whole numbers, got {d}")))
                 }
             })
-            .collect();
+            .collect(),
     }
-    Err(Error::Other(format!("`{arg}` must be a numeric vector")))
 }
 
-/// Read the first `N` elements of an R double vector as `f32`.
-fn leading<const N: usize>(x: &[f64], arg: &str) -> extendr_api::Result<[f32; N]> {
+/// Read an R integer or double vector as `f32`; an integer `NA` becomes NaN, as a double `NA` does.
+fn floats(x: &Robj, arg: &str) -> extendr_api::Result<Vec<f32>> {
+    Ok(match numeric(x, arg)? {
+        Numeric::Integers(v) => v
+            .iter()
+            .map(|&i| if i == i32::MIN { f32::NAN } else { i as f32 })
+            .collect(),
+        Numeric::Doubles(v) => v.iter().map(|&d| d as f32).collect(),
+    })
+}
+
+/// Read the first `N` elements of an R numeric vector as `f32`.
+fn leading<const N: usize>(x: &Robj, arg: &str) -> extendr_api::Result<[f32; N]> {
+    let x = floats(x, arg)?;
     if x.len() < N {
         return Err(Error::Other(format!(
             "`{arg}` must have {N} elements, got {}",
             x.len()
         )));
     }
-    Ok(std::array::from_fn(|i| x[i] as f32))
+    Ok(std::array::from_fn(|i| x[i]))
+}
+
+/// Read a flat R numeric vector of (x, y, z) coordinates as `f32`.
+fn triples(x: &Robj, arg: &str) -> extendr_api::Result<Vec<f32>> {
+    let x = floats(x, arg)?;
+    if x.len() % 3 != 0 {
+        return Err(Error::Other(format!(
+            "`{arg}` must hold (x, y, z) triples, got {} values",
+            x.len()
+        )));
+    }
+    Ok(x)
 }
 
 // =============================================================================
@@ -63,9 +104,9 @@ fn leading<const N: usize>(x: &[f64], arg: &str) -> extendr_api::Result<[f32; N]
 /// @return External pointer to Camera object
 /// @export
 #[extendr]
-fn camera_perspective(position: &[f64], target: &[f64], fov_degrees: f64) -> extendr_api::Result<ExternalPtr<RustCamera>> {
-    let pos: [f32; 3] = leading(position, "position")?;
-    let tgt: [f32; 3] = leading(target, "target")?;
+fn camera_perspective(position: Robj, target: Robj, fov_degrees: f64) -> extendr_api::Result<ExternalPtr<RustCamera>> {
+    let pos: [f32; 3] = leading(&position, "position")?;
+    let tgt: [f32; 3] = leading(&target, "target")?;
     Ok(ExternalPtr::new(RustCamera::perspective(pos, tgt, fov_degrees as f32)))
 }
 
@@ -77,9 +118,9 @@ fn camera_perspective(position: &[f64], target: &[f64], fov_degrees: f64) -> ext
 /// @return External pointer to Camera object
 /// @export
 #[extendr]
-fn camera_orthographic(position: &[f64], target: &[f64], scale: f64) -> extendr_api::Result<ExternalPtr<RustCamera>> {
-    let pos: [f32; 3] = leading(position, "position")?;
-    let tgt: [f32; 3] = leading(target, "target")?;
+fn camera_orthographic(position: Robj, target: Robj, scale: f64) -> extendr_api::Result<ExternalPtr<RustCamera>> {
+    let pos: [f32; 3] = leading(&position, "position")?;
+    let tgt: [f32; 3] = leading(&target, "target")?;
     Ok(ExternalPtr::new(RustCamera::orthographic(pos, tgt, scale as f32)))
 }
 
@@ -94,8 +135,8 @@ fn camera_orthographic(position: &[f64], target: &[f64], scale: f64) -> extendr_
 /// @return External pointer to Light object
 /// @export
 #[extendr]
-fn light_new(direction: &[f64], intensity: f64) -> extendr_api::Result<ExternalPtr<RustLight>> {
-    let dir: [f32; 3] = leading(direction, "direction")?;
+fn light_new(direction: Robj, intensity: f64) -> extendr_api::Result<ExternalPtr<RustLight>> {
+    let dir: [f32; 3] = leading(&direction, "direction")?;
     Ok(ExternalPtr::new(RustLight::new(dir, intensity as f32)))
 }
 
@@ -151,6 +192,15 @@ fn light_three_quarter() -> ExternalPtr<RustLight> {
 // Materials
 // =============================================================================
 
+/// The colormaps a scalar-mapped material can name.
+const COLORMAPS: [RustColormap; 5] = [
+    RustColormap::Viridis,
+    RustColormap::Plasma,
+    RustColormap::Magma,
+    RustColormap::Inferno,
+    RustColormap::Cividis,
+];
+
 /// Create a solid color material.
 ///
 /// @param id Material identifier string
@@ -158,8 +208,8 @@ fn light_three_quarter() -> ExternalPtr<RustLight> {
 /// @return External pointer to Material object
 /// @export
 #[extendr]
-fn material_solid(id: &str, color: &[f64]) -> extendr_api::Result<ExternalPtr<RustMaterial>> {
-    let rgb: [f32; 3] = leading(color, "color")?;
+fn material_solid(id: &str, color: Robj) -> extendr_api::Result<ExternalPtr<RustMaterial>> {
+    let rgb: [f32; 3] = leading(&color, "color")?;
     Ok(ExternalPtr::new(RustMaterial::Solid(RustSolidMaterial::new(id, rgb))))
 }
 
@@ -170,8 +220,8 @@ fn material_solid(id: &str, color: &[f64]) -> extendr_api::Result<ExternalPtr<Ru
 /// @return External pointer to Material object
 /// @export
 #[extendr]
-fn material_solid_alpha(id: &str, color: &[f64]) -> extendr_api::Result<ExternalPtr<RustMaterial>> {
-    let rgba: [f32; 4] = leading(color, "color")?;
+fn material_solid_alpha(id: &str, color: Robj) -> extendr_api::Result<ExternalPtr<RustMaterial>> {
+    let rgba: [f32; 4] = leading(&color, "color")?;
     Ok(ExternalPtr::new(RustMaterial::Solid(RustSolidMaterial::with_alpha(id, rgba))))
 }
 
@@ -183,8 +233,14 @@ fn material_solid_alpha(id: &str, color: &[f64]) -> extendr_api::Result<External
 /// @return External pointer to Material object
 /// @export
 #[extendr]
-fn material_scalar_mapped(id: &str, colormap: &str, range: &[f64]) -> extendr_api::Result<ExternalPtr<RustMaterial>> {
-    let r: [f32; 2] = leading(range, "range")?;
+fn material_scalar_mapped(id: &str, colormap: &str, range: Robj) -> extendr_api::Result<ExternalPtr<RustMaterial>> {
+    let r: [f32; 2] = leading(&range, "range")?;
+    if RustColormap::from_name(colormap).is_none() {
+        let known = COLORMAPS.map(|c| format!("\"{}\"", c.name())).join(", ");
+        return Err(Error::Other(format!(
+            "`colormap` must be one of {known}, got \"{colormap}\""
+        )));
+    }
     Ok(ExternalPtr::new(RustMaterial::ScalarMapped(RustScalarMappedMaterial::new(id, colormap, r))))
 }
 
@@ -199,8 +255,8 @@ fn material_scalar_mapped(id: &str, colormap: &str, range: &[f64]) -> extendr_ap
 /// @return External pointer to Mesh object
 /// @export
 #[extendr]
-fn mesh_new(positions: &[f64], indices: Robj) -> extendr_api::Result<ExternalPtr<RustMesh>> {
-    let pos: Vec<f32> = positions.iter().map(|&x| x as f32).collect();
+fn mesh_new(positions: Robj, indices: Robj) -> extendr_api::Result<ExternalPtr<RustMesh>> {
+    let pos = triples(&positions, "positions")?;
     let indices = whole_numbers(&indices, "indices")?;
     if indices.len() % 3 != 0 {
         return Err(Error::Other(format!(
@@ -245,15 +301,15 @@ fn mesh_with_material(mesh: ExternalPtr<RustMesh>, material_id: &str) -> Externa
 /// @return External pointer to new Mesh with normals
 /// @export
 #[extendr]
-fn mesh_with_normals(mesh: ExternalPtr<RustMesh>, normals: &[f64]) -> extendr_api::Result<ExternalPtr<RustMesh>> {
+fn mesh_with_normals(mesh: ExternalPtr<RustMesh>, normals: Robj) -> extendr_api::Result<ExternalPtr<RustMesh>> {
+    let n = floats(&normals, "normals")?;
     let expected = mesh.as_ref().positions.len();
-    if normals.len() != expected {
+    if n.len() != expected {
         return Err(Error::Other(format!(
             "`normals` must have one (x, y, z) triple per vertex ({expected} values), got {}",
-            normals.len()
+            n.len()
         )));
     }
-    let n: Vec<f32> = normals.iter().map(|&x| x as f32).collect();
     let m = mesh.as_ref().clone().with_normals(n);
     Ok(ExternalPtr::new(m))
 }
@@ -265,10 +321,10 @@ fn mesh_with_normals(mesh: ExternalPtr<RustMesh>, normals: &[f64]) -> extendr_ap
 /// @return External pointer to new Mesh with scalars
 /// @export
 #[extendr]
-fn mesh_with_scalars(mesh: ExternalPtr<RustMesh>, scalars: &[f64]) -> ExternalPtr<RustMesh> {
-    let s: Vec<f32> = scalars.iter().map(|&x| x as f32).collect();
+fn mesh_with_scalars(mesh: ExternalPtr<RustMesh>, scalars: Robj) -> extendr_api::Result<ExternalPtr<RustMesh>> {
+    let s = floats(&scalars, "scalars")?;
     let m = mesh.as_ref().clone().with_scalars(s);
-    ExternalPtr::new(m)
+    Ok(ExternalPtr::new(m))
 }
 
 /// Get triangle count from mesh.
@@ -296,9 +352,9 @@ fn mesh_vertex_count(mesh: ExternalPtr<RustMesh>) -> i32 {
 /// @return External pointer to PointCloud object
 /// @export
 #[extendr]
-fn pointcloud_new(positions: &[f64], size: f64) -> ExternalPtr<RustPointCloud> {
-    let pos: Vec<f32> = positions.iter().map(|&x| x as f32).collect();
-    ExternalPtr::new(RustPointCloud::new(pos, size as f32))
+fn pointcloud_new(positions: Robj, size: f64) -> extendr_api::Result<ExternalPtr<RustPointCloud>> {
+    let pos = triples(&positions, "positions")?;
+    Ok(ExternalPtr::new(RustPointCloud::new(pos, size as f32)))
 }
 
 /// Set material ID on a point cloud.
@@ -320,10 +376,10 @@ fn pointcloud_with_material(pc: ExternalPtr<RustPointCloud>, material_id: &str) 
 /// @return External pointer to new PointCloud with scalars
 /// @export
 #[extendr]
-fn pointcloud_with_scalars(pc: ExternalPtr<RustPointCloud>, scalars: &[f64]) -> ExternalPtr<RustPointCloud> {
-    let s: Vec<f32> = scalars.iter().map(|&x| x as f32).collect();
+fn pointcloud_with_scalars(pc: ExternalPtr<RustPointCloud>, scalars: Robj) -> extendr_api::Result<ExternalPtr<RustPointCloud>> {
+    let s = floats(&scalars, "scalars")?;
     let p = pc.as_ref().clone().with_scalars(s);
-    ExternalPtr::new(p)
+    Ok(ExternalPtr::new(p))
 }
 
 /// Create a polyline.
@@ -333,9 +389,9 @@ fn pointcloud_with_scalars(pc: ExternalPtr<RustPointCloud>, scalars: &[f64]) -> 
 /// @return External pointer to Polyline object
 /// @export
 #[extendr]
-fn polyline_new(positions: &[f64], width: f64) -> ExternalPtr<RustPolyline> {
-    let pos: Vec<f32> = positions.iter().map(|&x| x as f32).collect();
-    ExternalPtr::new(RustPolyline::new(pos, width as f32))
+fn polyline_new(positions: Robj, width: f64) -> extendr_api::Result<ExternalPtr<RustPolyline>> {
+    let pos = triples(&positions, "positions")?;
+    Ok(ExternalPtr::new(RustPolyline::new(pos, width as f32)))
 }
 
 /// Set material ID on a polyline.
@@ -363,8 +419,8 @@ fn polyline_with_material(line: ExternalPtr<RustPolyline>, material_id: &str) ->
 /// @return External pointer to Volume object
 /// @export
 #[extendr]
-fn volume_new(values: &[f64], dimensions: Robj, spacing: &[f64], origin: &[f64]) -> extendr_api::Result<ExternalPtr<RustVolume>> {
-    let vals: Vec<f32> = values.iter().map(|&x| x as f32).collect();
+fn volume_new(values: Robj, dimensions: Robj, spacing: Robj, origin: Robj) -> extendr_api::Result<ExternalPtr<RustVolume>> {
+    let vals = floats(&values, "values")?;
     let dimensions = whole_numbers(&dimensions, "dimensions")?;
     if dimensions.len() < 3 {
         return Err(Error::Other(format!(
@@ -393,8 +449,8 @@ fn volume_new(values: &[f64], dimensions: Robj, spacing: &[f64], origin: &[f64])
             vals.len()
         )));
     }
-    let sp: [f32; 3] = leading(spacing, "spacing")?;
-    let orig: [f32; 3] = leading(origin, "origin")?;
+    let sp: [f32; 3] = leading(&spacing, "spacing")?;
+    let orig: [f32; 3] = leading(&origin, "origin")?;
     Ok(ExternalPtr::new(RustVolume::new(vals, dims, sp, orig)))
 }
 
@@ -455,8 +511,8 @@ fn marching_cubes(volume: ExternalPtr<RustVolume>, iso_value: f64) -> ExternalPt
 /// @return List of Mesh external pointers
 /// @export
 #[extendr]
-fn marching_cubes_multi(volume: ExternalPtr<RustVolume>, iso_values: &[f64]) -> List {
-    let isos: Vec<f32> = iso_values.iter().map(|&x| x as f32).collect();
+fn marching_cubes_multi(volume: ExternalPtr<RustVolume>, iso_values: Robj) -> extendr_api::Result<List> {
+    let isos = floats(&iso_values, "iso_values")?;
     let surfaces = rust_marching_cubes_multi(volume.as_ref(), &isos);
 
     let meshes: Vec<ExternalPtr<RustMesh>> = surfaces
@@ -464,7 +520,7 @@ fn marching_cubes_multi(volume: ExternalPtr<RustVolume>, iso_values: &[f64]) -> 
         .map(|s| ExternalPtr::new(s.mesh))
         .collect();
 
-    List::from_values(meshes)
+    Ok(List::from_values(meshes))
 }
 
 // =============================================================================
@@ -526,9 +582,9 @@ impl SceneData {
 /// @return External pointer to Scene object
 /// @export
 #[extendr]
-fn scene_new(camera: ExternalPtr<RustCamera>, bounds_min: &[f64], bounds_max: &[f64]) -> extendr_api::Result<ExternalPtr<SceneData>> {
-    let bmin: [f32; 3] = leading(bounds_min, "bounds_min")?;
-    let bmax: [f32; 3] = leading(bounds_max, "bounds_max")?;
+fn scene_new(camera: ExternalPtr<RustCamera>, bounds_min: Robj, bounds_max: Robj) -> extendr_api::Result<ExternalPtr<SceneData>> {
+    let bmin: [f32; 3] = leading(&bounds_min, "bounds_min")?;
+    let bmax: [f32; 3] = leading(&bounds_max, "bounds_max")?;
 
     Ok(ExternalPtr::new(SceneData {
         camera: camera.as_ref().clone(),
@@ -620,7 +676,7 @@ fn scene_set_light(scene: ExternalPtr<SceneData>, light: ExternalPtr<RustLight>)
 /// @return Raw vector of PNG data
 /// @export
 #[extendr]
-fn render_to_png(scene: ExternalPtr<SceneData>, width: i32, height: i32, background: &[f64]) -> extendr_api::Result<Raw> {
+fn render_to_png(scene: ExternalPtr<SceneData>, width: i32, height: i32, background: Robj) -> extendr_api::Result<Raw> {
     if width < 1 || height < 1 {
         return Err(Error::Other(
             "`width` and `height` must be positive numbers of pixels".to_string(),
@@ -629,7 +685,7 @@ fn render_to_png(scene: ExternalPtr<SceneData>, width: i32, height: i32, backgro
     let config = RustRenderConfig {
         width: width as u32,
         height: height as u32,
-        background: leading(background, "background")?,
+        background: leading(&background, "background")?,
     };
 
     let rust_scene = scene.as_ref().to_rust_scene();

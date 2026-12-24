@@ -158,6 +158,10 @@ test_that("volume_new validates dimensions against values", {
 test_that("volume_gradient_magnitude needs two voxels per axis", {
   flat <- volume_new(numeric(4), c(2, 2, 1), c(1, 1, 1), c(0, 0, 0))
   expect_error(volume_gradient_magnitude(flat), "at least 2 voxels along each axis")
+  line <- volume_new(numeric(3), c(1, 3, 1), c(1, 1, 1), c(0, 0, 0))
+  expect_error(volume_gradient_magnitude(line), "got dimensions 1 x 3 x 1")
+  expect_equal(volume_value_range(volume_laplacian(flat)), c(0, 0))
+  expect_equal(mesh_triangle_count(marching_cubes(flat, 0)), 0)
   vol <- volume_new(c(0, 1, 0, 1, 0, 1, 0, 1), c(2, 2, 2), c(1, 1, 1), c(0, 0, 0))
   expect_equal(volume_value_range(volume_gradient_magnitude(vol)), c(1, 1))
 })
@@ -178,10 +182,72 @@ test_that("render_to_png validates its arguments before touching the GPU", {
   expect_error(render_to_png(scene, 64, 64, c(0, 0, 0)), "`background` must have 4 elements")
 })
 
-test_that("a render either fails with an error or yields PNG data", {
+test_that("a render yields PNG data, or a named error when no GPU adapter exists", {
   cam <- camera_perspective(c(2, 1.5, 2), c(0, 0, 0), 45)
   scene <- scene_new(cam, c(-1, -1, -1), c(1, 1, 1))
-  png_data <- tryCatch(render_to_png(scene, 32, 32, c(0, 0, 0, 1)), error = function(e) NULL)
-  skip_if(is.null(png_data), "no GPU adapter available")
+  png_data <- tryCatch(render_to_png(scene, 32, 32, c(0, 0, 0, 1)), error = identity)
+  if (inherits(png_data, "error")) {
+    expect_match(conditionMessage(png_data), "^Rendering failed: Failed to create GPU")
+    skip("no GPU adapter available")
+  }
+  expect_type(png_data, "raw")
   expect_identical(png_data[1:4], as.raw(c(0x89, 0x50, 0x4e, 0x47)))
+})
+
+test_that("numeric arguments accept integer vectors", {
+  expect_true(inherits(camera_perspective(c(5L, 3L, 5L), c(0L, 0L, 0L), 45L), "externalptr"))
+  cam <- camera_orthographic(c(0L, 0L, 10L), c(0L, 0L, 0L), 5L)
+  expect_true(inherits(cam, "externalptr"))
+  expect_true(inherits(light_new(c(1L, 1L, 1L), 1L), "externalptr"))
+  expect_true(inherits(material_solid("m", c(1L, 0L, 0L)), "externalptr"))
+  expect_true(inherits(material_solid_alpha("m", c(1L, 0L, 0L, 1L)), "externalptr"))
+  expect_true(inherits(material_scalar_mapped("m", "viridis", 0:1), "externalptr"))
+  expect_true(inherits(scene_new(cam, c(-1L, -1L, -1L), c(1L, 1L, 1L)), "externalptr"))
+
+  mesh <- mesh_new(c(0L, 0L, 0L, 1L, 0L, 0L, 0L, 1L, 0L), 0:2)
+  expect_equal(mesh_vertex_count(mesh), 3)
+  expect_true(inherits(mesh_with_normals(mesh, rep(c(0L, 0L, 1L), 3)), "externalptr"))
+  expect_true(inherits(mesh_with_scalars(mesh, 1:3), "externalptr"))
+
+  pc <- pointcloud_new(c(0L, 0L, 0L, 1L, 1L, 1L), 5L)
+  expect_true(inherits(pointcloud_with_scalars(pc, 1:2), "externalptr"))
+  expect_true(inherits(polyline_new(c(0L, 0L, 0L, 1L, 1L, 1L), 2L), "externalptr"))
+
+  vol <- volume_new(0:7, c(2L, 2L, 2L), c(1L, 1L, 1L), c(0L, 0L, 0L))
+  expect_equal(volume_value_range(vol), c(0, 7))
+  meshes <- marching_cubes_multi(vol, 3:4)
+  expect_length(meshes, 2)
+  expect_gt(mesh_triangle_count(meshes[[1]]), 0)
+})
+
+test_that("an integer NA is read as a missing value", {
+  vol <- volume_new(c(NA, 1:7), c(2, 2, 2), c(1, 1, 1), c(0, 0, 0))
+  expect_equal(volume_value_range(vol),
+               volume_value_range(volume_new(c(NA_real_, 1:7), c(2, 2, 2), c(1, 1, 1), c(0, 0, 0))))
+})
+
+test_that("non-numeric vectors give a named error", {
+  expect_error(pointcloud_new(c(TRUE, FALSE, TRUE), 5), "`positions` must be a numeric vector")
+  expect_error(polyline_new(c("0", "0", "0"), 2), "`positions` must be a numeric vector")
+  expect_error(camera_perspective(factor(1:3), c(0, 0, 0), 45), "`position` must be a numeric vector")
+  expect_error(mesh_new(c(0, 0, 0, 1, 0, 0, 0.5, 1, 0), factor(1:3)), "`indices` must be a numeric vector")
+  expect_error(volume_new(letters[1:8], c(2, 2, 2), c(1, 1, 1), c(0, 0, 0)), "`values` must be a numeric vector")
+  expect_error(volume_new(numeric(8), c(2, 2, 2), NULL, c(0, 0, 0)), "`spacing` must be a numeric vector")
+  expect_error(marching_cubes_multi(sphere_volume(3), "0"), "`iso_values` must be a numeric vector")
+})
+
+test_that("positions must hold whole (x, y, z) triples", {
+  expect_error(pointcloud_new(c(0, 0, 0, 1), 5), "`positions` must hold \\(x, y, z\\) triples, got 4 values")
+  expect_error(polyline_new(c(0, 0, 0, 1, 1), 2), "`positions` must hold \\(x, y, z\\) triples, got 5 values")
+  expect_error(mesh_new(c(0, 0, 0, 1, 0, 0, 0.5, 1, 0, 9), c(0, 1, 2)),
+               "`positions` must hold \\(x, y, z\\) triples, got 10 values")
+  expect_true(inherits(pointcloud_new(numeric(0), 5), "externalptr"))
+})
+
+test_that("material_scalar_mapped rejects an unknown colormap", {
+  expect_error(material_scalar_mapped("m", "viridiss", c(0, 1)),
+               "`colormap` must be one of \"viridis\", \"plasma\", \"magma\", \"inferno\", \"cividis\", got \"viridiss\"")
+  for (name in c("viridis", "plasma", "magma", "inferno", "cividis", "Viridis")) {
+    expect_true(inherits(material_scalar_mapped("m", name, c(0, 1)), "externalptr"))
+  }
 })
