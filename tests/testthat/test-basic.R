@@ -117,3 +117,71 @@ test_that("sphere_volume creates volume", {
   vol <- sphere_volume(size = 10, radius = 0.5)
   expect_true(inherits(vol, "externalptr"))
 })
+
+test_that("fixed-length arguments that are too short give a named error", {
+  expect_error(camera_perspective(c(1, 2), c(0, 0, 0), 45), "`position` must have 3 elements")
+  expect_error(camera_orthographic(c(0, 0, 10), c(0, 0), 5), "`target` must have 3 elements")
+  expect_error(light_new(c(1, 1), 1), "`direction` must have 3 elements")
+  expect_error(material_solid("m", c(1, 0)), "`color` must have 3 elements")
+  expect_error(material_solid_alpha("m", c(1, 0, 0)), "`color` must have 4 elements")
+  expect_error(material_scalar_mapped("m", "viridis", 0), "`range` must have 2 elements")
+  cam <- camera_perspective(c(5, 3, 5), c(0, 0, 0), 45)
+  expect_error(scene_new(cam, c(-1, -1), c(1, 1, 1)), "`bounds_min` must have 3 elements")
+  expect_error(scene_new(cam, c(-1, -1, -1), numeric(0)), "`bounds_max` must have 3 elements")
+})
+
+test_that("mesh_new rejects indices that do not address a vertex", {
+  positions <- c(0, 0, 0, 1, 0, 0, 0.5, 1, 0)
+  expect_error(mesh_new(positions, c(-1, 1, 2)), "0-based indices")
+  expect_error(mesh_new(positions, c(0, 1, 3)), "0-based indices")
+  expect_error(mesh_new(positions, c(NA_integer_, 1L, 2L)), "NA")
+  expect_error(mesh_new(positions, c(0, 1)), "three vertex indices per triangle")
+  expect_equal(mesh_triangle_count(mesh_new(positions, c(0L, 1L, 2L, 2L, 1L, 0L))), 2)
+  expect_equal(mesh_triangle_count(mesh_new(numeric(0), integer(0))), 0)
+})
+
+test_that("mesh_with_normals requires one normal per vertex", {
+  mesh <- mesh_new(c(0, 0, 0, 1, 0, 0, 0.5, 1, 0), c(0, 1, 2))
+  expect_error(mesh_with_normals(mesh, c(0, 0, 1)), "`normals` must have one")
+  expect_true(inherits(mesh_with_normals(mesh, rep(c(0, 0, 1), 3)), "externalptr"))
+})
+
+test_that("volume_new validates dimensions against values", {
+  expect_error(volume_new(numeric(8), c(-2, -2, 2), c(1, 1, 1), c(0, 0, 0)), "non-negative")
+  expect_error(volume_new(numeric(8), c(NA_integer_, 2L, 2L), c(1, 1, 1), c(0, 0, 0)), "non-negative")
+  expect_error(volume_new(numeric(8), c(2, 4), c(1, 1, 1), c(0, 0, 0)), "`dimensions` must have 3 elements")
+  expect_error(volume_new(numeric(7), c(2, 2, 2), c(1, 1, 1), c(0, 0, 0)), "`values` must have nx \\* ny \\* nz")
+  expect_error(volume_new(numeric(8), c(2, 2, 2), c(1, 1), c(0, 0, 0)), "`spacing` must have 3 elements")
+  expect_error(volume_new(numeric(8), c(2, 2, 2), c(1, 1, 1), 0), "`origin` must have 3 elements")
+})
+
+test_that("volume_gradient_magnitude needs two voxels per axis", {
+  flat <- volume_new(numeric(4), c(2, 2, 1), c(1, 1, 1), c(0, 0, 0))
+  expect_error(volume_gradient_magnitude(flat), "at least 2 voxels along each axis")
+  vol <- volume_new(c(0, 1, 0, 1, 0, 1, 0, 1), c(2, 2, 2), c(1, 1, 1), c(0, 0, 0))
+  expect_equal(volume_value_range(volume_gradient_magnitude(vol)), c(1, 1))
+})
+
+test_that("sphere_volume rejects grids without an extent", {
+  expect_error(sphere_volume(size = 1), "`size` must be")
+  expect_error(sphere_volume(size = 0), "`size` must be")
+  expect_error(sphere_volume(size = 2.5), "`size` must be")
+  expect_equal(volume_value_range(sphere_volume(size = 3, radius = 0.5)),
+               c(-0.5, sqrt(3) - 0.5), tolerance = 1e-6)
+})
+
+test_that("render_to_png validates its arguments before touching the GPU", {
+  cam <- camera_perspective(c(2, 1.5, 2), c(0, 0, 0), 45)
+  scene <- scene_new(cam, c(-1, -1, -1), c(1, 1, 1))
+  expect_error(render_to_png(scene, 0, 64, c(0, 0, 0, 1)), "`width` and `height` must be positive")
+  expect_error(render_to_png(scene, 64, -5, c(0, 0, 0, 1)), "`width` and `height` must be positive")
+  expect_error(render_to_png(scene, 64, 64, c(0, 0, 0)), "`background` must have 4 elements")
+})
+
+test_that("a render either fails with an error or yields PNG data", {
+  cam <- camera_perspective(c(2, 1.5, 2), c(0, 0, 0), 45)
+  scene <- scene_new(cam, c(-1, -1, -1), c(1, 1, 1))
+  png_data <- tryCatch(render_to_png(scene, 32, 32, c(0, 0, 0, 1)), error = function(e) NULL)
+  skip_if(is.null(png_data), "no GPU adapter available")
+  expect_identical(png_data[1:4], as.raw(c(0x89, 0x50, 0x4e, 0x47)))
+})

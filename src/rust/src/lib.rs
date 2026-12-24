@@ -40,6 +40,17 @@ fn whole_numbers(x: &Robj, arg: &str) -> extendr_api::Result<Vec<i32>> {
     Err(Error::Other(format!("`{arg}` must be a numeric vector")))
 }
 
+/// Read the first `N` elements of an R double vector as `f32`.
+fn leading<const N: usize>(x: &[f64], arg: &str) -> extendr_api::Result<[f32; N]> {
+    if x.len() < N {
+        return Err(Error::Other(format!(
+            "`{arg}` must have {N} elements, got {}",
+            x.len()
+        )));
+    }
+    Ok(std::array::from_fn(|i| x[i] as f32))
+}
+
 // =============================================================================
 // Camera
 // =============================================================================
@@ -52,10 +63,10 @@ fn whole_numbers(x: &Robj, arg: &str) -> extendr_api::Result<Vec<i32>> {
 /// @return External pointer to Camera object
 /// @export
 #[extendr]
-fn camera_perspective(position: &[f64], target: &[f64], fov_degrees: f64) -> ExternalPtr<RustCamera> {
-    let pos: [f32; 3] = [position[0] as f32, position[1] as f32, position[2] as f32];
-    let tgt: [f32; 3] = [target[0] as f32, target[1] as f32, target[2] as f32];
-    ExternalPtr::new(RustCamera::perspective(pos, tgt, fov_degrees as f32))
+fn camera_perspective(position: &[f64], target: &[f64], fov_degrees: f64) -> extendr_api::Result<ExternalPtr<RustCamera>> {
+    let pos: [f32; 3] = leading(position, "position")?;
+    let tgt: [f32; 3] = leading(target, "target")?;
+    Ok(ExternalPtr::new(RustCamera::perspective(pos, tgt, fov_degrees as f32)))
 }
 
 /// Create an orthographic camera.
@@ -66,10 +77,10 @@ fn camera_perspective(position: &[f64], target: &[f64], fov_degrees: f64) -> Ext
 /// @return External pointer to Camera object
 /// @export
 #[extendr]
-fn camera_orthographic(position: &[f64], target: &[f64], scale: f64) -> ExternalPtr<RustCamera> {
-    let pos: [f32; 3] = [position[0] as f32, position[1] as f32, position[2] as f32];
-    let tgt: [f32; 3] = [target[0] as f32, target[1] as f32, target[2] as f32];
-    ExternalPtr::new(RustCamera::orthographic(pos, tgt, scale as f32))
+fn camera_orthographic(position: &[f64], target: &[f64], scale: f64) -> extendr_api::Result<ExternalPtr<RustCamera>> {
+    let pos: [f32; 3] = leading(position, "position")?;
+    let tgt: [f32; 3] = leading(target, "target")?;
+    Ok(ExternalPtr::new(RustCamera::orthographic(pos, tgt, scale as f32)))
 }
 
 // =============================================================================
@@ -83,9 +94,9 @@ fn camera_orthographic(position: &[f64], target: &[f64], scale: f64) -> External
 /// @return External pointer to Light object
 /// @export
 #[extendr]
-fn light_new(direction: &[f64], intensity: f64) -> ExternalPtr<RustLight> {
-    let dir: [f32; 3] = [direction[0] as f32, direction[1] as f32, direction[2] as f32];
-    ExternalPtr::new(RustLight::new(dir, intensity as f32))
+fn light_new(direction: &[f64], intensity: f64) -> extendr_api::Result<ExternalPtr<RustLight>> {
+    let dir: [f32; 3] = leading(direction, "direction")?;
+    Ok(ExternalPtr::new(RustLight::new(dir, intensity as f32)))
 }
 
 /// Scientific flat lighting preset.
@@ -147,9 +158,9 @@ fn light_three_quarter() -> ExternalPtr<RustLight> {
 /// @return External pointer to Material object
 /// @export
 #[extendr]
-fn material_solid(id: &str, color: &[f64]) -> ExternalPtr<RustMaterial> {
-    let rgb: [f32; 3] = [color[0] as f32, color[1] as f32, color[2] as f32];
-    ExternalPtr::new(RustMaterial::Solid(RustSolidMaterial::new(id, rgb)))
+fn material_solid(id: &str, color: &[f64]) -> extendr_api::Result<ExternalPtr<RustMaterial>> {
+    let rgb: [f32; 3] = leading(color, "color")?;
+    Ok(ExternalPtr::new(RustMaterial::Solid(RustSolidMaterial::new(id, rgb))))
 }
 
 /// Create a solid color material with alpha.
@@ -159,9 +170,9 @@ fn material_solid(id: &str, color: &[f64]) -> ExternalPtr<RustMaterial> {
 /// @return External pointer to Material object
 /// @export
 #[extendr]
-fn material_solid_alpha(id: &str, color: &[f64]) -> ExternalPtr<RustMaterial> {
-    let rgba: [f32; 4] = [color[0] as f32, color[1] as f32, color[2] as f32, color[3] as f32];
-    ExternalPtr::new(RustMaterial::Solid(RustSolidMaterial::with_alpha(id, rgba)))
+fn material_solid_alpha(id: &str, color: &[f64]) -> extendr_api::Result<ExternalPtr<RustMaterial>> {
+    let rgba: [f32; 4] = leading(color, "color")?;
+    Ok(ExternalPtr::new(RustMaterial::Solid(RustSolidMaterial::with_alpha(id, rgba))))
 }
 
 /// Create a scalar-mapped colormap material.
@@ -172,9 +183,9 @@ fn material_solid_alpha(id: &str, color: &[f64]) -> ExternalPtr<RustMaterial> {
 /// @return External pointer to Material object
 /// @export
 #[extendr]
-fn material_scalar_mapped(id: &str, colormap: &str, range: &[f64]) -> ExternalPtr<RustMaterial> {
-    let r: [f32; 2] = [range[0] as f32, range[1] as f32];
-    ExternalPtr::new(RustMaterial::ScalarMapped(RustScalarMappedMaterial::new(id, colormap, r)))
+fn material_scalar_mapped(id: &str, colormap: &str, range: &[f64]) -> extendr_api::Result<ExternalPtr<RustMaterial>> {
+    let r: [f32; 2] = leading(range, "range")?;
+    Ok(ExternalPtr::new(RustMaterial::ScalarMapped(RustScalarMappedMaterial::new(id, colormap, r))))
 }
 
 // =============================================================================
@@ -190,10 +201,28 @@ fn material_scalar_mapped(id: &str, colormap: &str, range: &[f64]) -> ExternalPt
 #[extendr]
 fn mesh_new(positions: &[f64], indices: Robj) -> extendr_api::Result<ExternalPtr<RustMesh>> {
     let pos: Vec<f32> = positions.iter().map(|&x| x as f32).collect();
-    let idx: Vec<u32> = whole_numbers(&indices, "indices")?
+    let indices = whole_numbers(&indices, "indices")?;
+    if indices.len() % 3 != 0 {
+        return Err(Error::Other(format!(
+            "`indices` must hold three vertex indices per triangle, got {} values",
+            indices.len()
+        )));
+    }
+    let vertex_count = pos.len() / 3;
+    let idx: Vec<u32> = indices
         .into_iter()
-        .map(|x| x as u32)
-        .collect();
+        .map(|i| {
+            if i >= 0 && (i as usize) < vertex_count {
+                Ok(i as u32)
+            } else if i == i32::MIN {
+                Err(Error::Other("`indices` must not contain NA".to_string()))
+            } else {
+                Err(Error::Other(format!(
+                    "`indices` must be 0-based indices into the {vertex_count} vertices of `positions`, got {i}"
+                )))
+            }
+        })
+        .collect::<extendr_api::Result<_>>()?;
     Ok(ExternalPtr::new(RustMesh::new(pos, idx)))
 }
 
@@ -216,10 +245,17 @@ fn mesh_with_material(mesh: ExternalPtr<RustMesh>, material_id: &str) -> Externa
 /// @return External pointer to new Mesh with normals
 /// @export
 #[extendr]
-fn mesh_with_normals(mesh: ExternalPtr<RustMesh>, normals: &[f64]) -> ExternalPtr<RustMesh> {
+fn mesh_with_normals(mesh: ExternalPtr<RustMesh>, normals: &[f64]) -> extendr_api::Result<ExternalPtr<RustMesh>> {
+    let expected = mesh.as_ref().positions.len();
+    if normals.len() != expected {
+        return Err(Error::Other(format!(
+            "`normals` must have one (x, y, z) triple per vertex ({expected} values), got {}",
+            normals.len()
+        )));
+    }
     let n: Vec<f32> = normals.iter().map(|&x| x as f32).collect();
     let m = mesh.as_ref().clone().with_normals(n);
-    ExternalPtr::new(m)
+    Ok(ExternalPtr::new(m))
 }
 
 /// Set scalars on a mesh (for colormap materials).
@@ -330,9 +366,35 @@ fn polyline_with_material(line: ExternalPtr<RustPolyline>, material_id: &str) ->
 fn volume_new(values: &[f64], dimensions: Robj, spacing: &[f64], origin: &[f64]) -> extendr_api::Result<ExternalPtr<RustVolume>> {
     let vals: Vec<f32> = values.iter().map(|&x| x as f32).collect();
     let dimensions = whole_numbers(&dimensions, "dimensions")?;
-    let dims: [usize; 3] = [dimensions[0] as usize, dimensions[1] as usize, dimensions[2] as usize];
-    let sp: [f32; 3] = [spacing[0] as f32, spacing[1] as f32, spacing[2] as f32];
-    let orig: [f32; 3] = [origin[0] as f32, origin[1] as f32, origin[2] as f32];
+    if dimensions.len() < 3 {
+        return Err(Error::Other(format!(
+            "`dimensions` must have 3 elements, got {}",
+            dimensions.len()
+        )));
+    }
+    let mut dims = [0usize; 3];
+    for (dim, &d) in dims.iter_mut().zip(&dimensions) {
+        if d < 0 {
+            return Err(Error::Other(
+                "`dimensions` must be non-negative and must not contain NA".to_string(),
+            ));
+        }
+        *dim = d as usize;
+    }
+    let expected = dims[0]
+        .checked_mul(dims[1])
+        .and_then(|n| n.checked_mul(dims[2]));
+    if expected != Some(vals.len()) {
+        return Err(Error::Other(format!(
+            "`values` must have nx * ny * nz = {} * {} * {} elements, got {}",
+            dims[0],
+            dims[1],
+            dims[2],
+            vals.len()
+        )));
+    }
+    let sp: [f32; 3] = leading(spacing, "spacing")?;
+    let orig: [f32; 3] = leading(origin, "origin")?;
     Ok(ExternalPtr::new(RustVolume::new(vals, dims, sp, orig)))
 }
 
@@ -353,8 +415,16 @@ fn volume_value_range(volume: ExternalPtr<RustVolume>) -> Vec<f64> {
 /// @return External pointer to new Volume with gradient magnitude
 /// @export
 #[extendr]
-fn volume_gradient_magnitude(volume: ExternalPtr<RustVolume>) -> ExternalPtr<RustVolume> {
-    ExternalPtr::new(volume.as_ref().gradient_magnitude())
+fn volume_gradient_magnitude(volume: ExternalPtr<RustVolume>) -> extendr_api::Result<ExternalPtr<RustVolume>> {
+    let volume = volume.as_ref();
+    // The one-sided differences at the boundary read a neighbouring voxel on every axis.
+    if !volume.values.is_empty() && volume.dimensions.iter().any(|&n| n < 2) {
+        let [nx, ny, nz] = volume.dimensions;
+        return Err(Error::Other(format!(
+            "the gradient needs at least 2 voxels along each axis, got dimensions {nx} x {ny} x {nz}"
+        )));
+    }
+    Ok(ExternalPtr::new(volume.gradient_magnitude()))
 }
 
 /// Compute Laplacian of a volume.
@@ -456,11 +526,11 @@ impl SceneData {
 /// @return External pointer to Scene object
 /// @export
 #[extendr]
-fn scene_new(camera: ExternalPtr<RustCamera>, bounds_min: &[f64], bounds_max: &[f64]) -> ExternalPtr<SceneData> {
-    let bmin: [f32; 3] = [bounds_min[0] as f32, bounds_min[1] as f32, bounds_min[2] as f32];
-    let bmax: [f32; 3] = [bounds_max[0] as f32, bounds_max[1] as f32, bounds_max[2] as f32];
+fn scene_new(camera: ExternalPtr<RustCamera>, bounds_min: &[f64], bounds_max: &[f64]) -> extendr_api::Result<ExternalPtr<SceneData>> {
+    let bmin: [f32; 3] = leading(bounds_min, "bounds_min")?;
+    let bmax: [f32; 3] = leading(bounds_max, "bounds_max")?;
 
-    ExternalPtr::new(SceneData {
+    Ok(ExternalPtr::new(SceneData {
         camera: camera.as_ref().clone(),
         bounds_min: bmin,
         bounds_max: bmax,
@@ -469,7 +539,7 @@ fn scene_new(camera: ExternalPtr<RustCamera>, bounds_min: &[f64], bounds_max: &[
         polylines: Vec::new(),
         materials: Vec::new(),
         light: None,
-    })
+    }))
 }
 
 /// Add a mesh to the scene (returns new scene).
@@ -550,34 +620,30 @@ fn scene_set_light(scene: ExternalPtr<SceneData>, light: ExternalPtr<RustLight>)
 /// @return Raw vector of PNG data
 /// @export
 #[extendr]
-fn render_to_png(scene: ExternalPtr<SceneData>, width: i32, height: i32, background: &[f64]) -> Raw {
+fn render_to_png(scene: ExternalPtr<SceneData>, width: i32, height: i32, background: &[f64]) -> extendr_api::Result<Raw> {
+    if width < 1 || height < 1 {
+        return Err(Error::Other(
+            "`width` and `height` must be positive numbers of pixels".to_string(),
+        ));
+    }
     let config = RustRenderConfig {
         width: width as u32,
         height: height as u32,
-        background: [
-            background[0] as f32,
-            background[1] as f32,
-            background[2] as f32,
-            background[3] as f32,
-        ],
+        background: leading(background, "background")?,
     };
 
     let rust_scene = scene.as_ref().to_rust_scene();
 
-    match rust_render_to_png(&rust_scene, &config) {
-        Ok(png_data) => Raw::from_bytes(&png_data),
-        Err(e) => {
-            eprintln!("Render error: {:?}", e);
-            Raw::new(0)
-        }
-    }
+    let png_data = rust_render_to_png(&rust_scene, &config)
+        .map_err(|e| Error::Other(format!("Rendering failed: {e}")))?;
+    Ok(Raw::from_bytes(&png_data))
 }
 
 /// Save PNG data to file.
 ///
 /// @param png_data Raw vector of PNG data
 /// @param filename Output filename
-/// @return Invisible TRUE on success, or error
+/// @return `TRUE` on success; an error if the file cannot be written
 /// @export
 #[extendr]
 fn save_png(png_data: Raw, filename: &str) -> extendr_api::Result<bool> {
