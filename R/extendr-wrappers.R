@@ -282,6 +282,6 @@ render_to_png <- function(scene, width, height, background) .Call(wrap__render_t
 #'
 #' @param png_data Raw vector of PNG data
 #' @param filename Output filename
-#' @return Invisible TRUE on success, or error
+#' @return `TRUE` on success; an error if the file cannot be written
 #' @export
 save_png <- function(png_data, filename) .Call(wrap__save_png, png_data, filename)

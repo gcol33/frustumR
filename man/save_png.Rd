@@ -12,7 +12,7 @@ save_png(png_data, filename)
 \item{filename}{Output filename}
 }
 \value{
-Invisible TRUE on success, or error
+\code{TRUE} on success; an error if the file cannot be written
 }
 \description{
 Save PNG data to file.
