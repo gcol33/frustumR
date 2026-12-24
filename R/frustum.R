@@ -61,6 +61,10 @@ fr_render <- function(scene, filename, width = 512, height = 512,
 #' @return External pointer to Volume
 #' @export
 sphere_volume <- function(size = 30, radius = 0.8) {
+  if (!is.numeric(size) || length(size) != 1L || is.na(size) ||
+      size < 2 || size != trunc(size)) {
+    stop("`size` must be a single whole number of at least 2", call. = FALSE)
+  }
   values <- numeric(size^3)
   idx <- 1
   for (z in seq_len(size)) {
